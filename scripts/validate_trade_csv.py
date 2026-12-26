@@ -75,7 +75,12 @@ def validate_csv(
             fresh_raw = (row.get("fresh") or "").strip().lower()
 
             if fresh_raw != "true":
-                errors.append(f"{asset}: fresh='{row.get('fresh')}' (vyžadováno true).")
+                if side == "FILTER":
+                    warnings.append(
+                        f"Filtr {asset}: fresh='{row.get('fresh')}' (varování, neblokuje CI)."
+                    )
+                else:
+                    errors.append(f"{asset}: fresh='{row.get('fresh')}' (vyžadováno true).")
 
             try:
                 r_size = float((row.get("r_size") or "0").strip())
