@@ -1,0 +1,24 @@
+name: Validate Trade Plan CSV
+
+on:
+  pull_request:
+    paths:
+      - "data/trade_orders_*.csv"
+      - "scripts/validate_trade_csv.py"
+  push:
+    branches: [main]
+    paths:
+      - "data/trade_orders_*.csv"
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate latest trade CSV
+        run: |
+          latest=$(ls -1 data/trade_orders_*.csv | sort | tail -n 1)
+          python3 scripts/validate_trade_csv.py "$latest" --min-rr 1.50 --max-r 2.50
