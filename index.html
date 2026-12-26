@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Daily Trade Assistant — Validátor plánu &amp; rizika</title>
+  <style>
+    :root {
+      --bg: #0b1012;
+      --panel: #131c1f;
+      --panel-2: #1a262a;
+      --text: #eef3f1;
+      --muted: #9eb0ab;
+      --jade: #28a37b;
+      --gold: #dfb05b;
+      --warn: #e5a93c;
+      --bad: #e5534b;
+      --border: #2a3c41;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: radial-gradient(circle at top, #132224 0%, var(--bg) 60%);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      padding: 1rem 1.5rem;
+      border-bottom: 1px solid var(--border);
+      background: rgba(19, 28, 31, 0.94);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      align-items: center;
+      justify-content: space-between;
+    }
+    h1 { margin: 0; font-size: 1.15rem; color: var(--gold); }
+    .sub { font-size: 0.82rem; color: var(--muted); }
+    .controls { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+    select, input, button, textarea {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.42rem 0.65rem;
+      font-size: 0.86rem;
+    }
+    button { cursor: pointer; }
+    button:hover, button.active { border-color: var(--gold); color: var(--gold); }
+    main { max-width: 1280px; margin: 1.25rem auto; padding: 0 1.5rem 2.5rem; display: grid; gap: 1.1rem; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0.8rem; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1rem 1.15rem;
+    }
+    .kpi-label { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi-val { font-size: 1.35rem; font-weight: 700; color: var(--gold); margin-top: 0.2rem; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td { padding: 0.55rem 0.6rem; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+    th { color: var(--muted); font-weight: 600; }
+    .pill { display: inline-block; padding: 0.12rem 0.45rem; border-radius: 999px; font-size: 0.74rem; border: 1px solid var(--border); }
+    .ok { color: var(--jade); border-color: rgba(40,163,123,0.45); }
+    .warn { color: var(--warn); border-color: rgba(229,169,60,0.5); }
+    .bad { color: var(--bad); border-color: rgba(229,83,75,0.55); }
+    .alerts { display: grid; gap: 0.45rem; margin-top: 0.5rem; }
+    .alert { padding: 0.55rem 0.75rem; border-radius: 6px; background: var(--panel-2); border-left: 3px solid var(--warn); font-size: 0.86rem; }
+    .alert.bad { border-left-color: var(--bad); }
+    textarea { width: 100%; min-height: 110px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.78rem; }
+    footer { max-width: 1280px; margin: 0 auto 2rem; padding: 0 1.5rem; color: var(--muted); font-size: 0.82rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Daily Trade Assistant</h1>
+      <div class="sub">Log: <span id="logName">trade_orders_20261226.csv</span> · Audit R:R, košů a koncentrace</div>
+    </div>
+    <div class="controls">
+      <select id="rrMode">
+        <option value="worst">R:R z nejhorší hrany</option>
+        <option value="mid">R:R ze středu pásma</option>
+      </select>
+      <label class="sub">Práh R:R <input id="rrMin" type="number" step="0.1" value="1.5" style="width:72px;" /></label>
+      <label class="sub">Max R <input id="rCap" type="number" step="0.25" value="2.5" style="width:72px;" /></label>
+      <button id="loadFileBtn" type="button">Načíst CSV</button>
+      <input id="fileInput" type="file" accept=".csv,text/csv" style="display:none;" />
+      <button id="exportJsonBtn" type="button">Export JSON</button>
+      <button id="exportCsvBtn" type="button">Export CSV</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="kpis">
+      <div class="card"><div class="kpi-label">Celkové riziko</div><div id="kpiRisk" class="kpi-val">—</div></div>
+      <div class="card"><div class="kpi-label">USD / makro-komoditní podíl</div><div id="kpiUsdShare" class="kpi-val">—</div></div>
+      <div class="card"><div class="kpi-label">Aktivní setups pod prahem</div><div id="kpiBelowRr" class="kpi-val">—</div></div>
+      <div class="card"><div class="kpi-label">Stav dat</div><div id="kpiFresh" class="kpi-val">—</div></div>
+    </section>
+
+    <section class="card">
+      <div class="kpi-label">Upozornění auditu</div>
+      <div id="alerts" class="alerts"></div>
+    </section>
+
+    <section class="card">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Aktivum</th>
+              <th>Koš</th>
+              <th>Směr</th>
+              <th>R</th>
+              <th>Vstup</th>
+              <th>SL</th>
+              <th>TP</th>
+              <th>R:R (audit)</th>
+              <th>R:R (střed)</th>
+              <th>Fundamenty</th>
+              <th>Verdikt</th>
+            </tr>
+          </thead>
+          <tbody id="rowsBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="kpi-label" style="margin-bottom:0.4rem;">Vstupní CSV (lze upravit a přepočítat)</div>
+      <textarea id="csvEditor"></textarea>
+      <div class="controls" style="margin-top:0.55rem;">
+        <button id="recalcBtn" class="active" type="button">Přepočítat z CSV</button>
+        <button id="resetBtn" type="button">Obnovit 2026-12-26</button>
+      </div>
+    </section>
+  </main>
+
+  <footer>Texty a vizuální prvky vznikly ve spolupráci s Gemini AI.</footer>
+
+  <script>
+    const DEFAULT_CSV = [
+      "asset,basket,side,r_size,entry_low,entry_high,sl,tp,fresh,fund_note",
+      "Bitcoin,Krypto / rizikové beta,LONG,0.50,49716.5,50115.83,46172.45,55531.73,true,sleva 22% (bez P/E)",
+      "Crude Oil,USD / makro-komoditní SHORT,SHORT,0.25,80.606,81.254,85.138,74.617,true,proxy P/E 11.5 / P/B 1.40",
+      "S&P 500,Akciový index,LONG,0.25,7401.21,7460.65,7267.45,7676.15,true,P/E 21.0 / P/B 4.20",
+      "Gold,USD / makro-komoditní SHORT,SHORT,0.50,3632.11,3661.29,3803.51,3411.49,true,proxy sleva 8%",
+      "EUR/USD,USD / makro-komoditní SHORT,SHORT,0.75,1.0632,1.0717,1.0781,1.0514,true,FX (bez fundamentů)",
+      "DXY,Makro filtry,FILTER,0.00,,,,true,filtr",
+      "VIX,Makro filtry,FILTER,0.00,,,,true,filtr"
+    ].join("\n");
+
+    function parseCsv(text) {
+      const lines = text.trim().split(/\r?\n/).filter(Boolean);
+      const headers = lines[0].split(",").map(s => s.trim());
+      return lines.slice(1).map(line => {
+        const vals = line.split(",").map(s => s.trim());
+        const obj = {};
+        headers.forEach((h, i) => { obj[h] = vals[i] ?? ""; });
+        return {
+          asset: obj.asset,
+          basket: obj.basket,
+          side: (obj.side || "FILTER").toUpperCase(),
+          rSize: Number(obj.r_size || 0),
+          entryLow: obj.entry_low === "" ? null : Number(obj.entry_low),
+          entryHigh: obj.entry_high === "" ? null : Number(obj.entry_high),
+          sl: obj.sl === "" ? null : Number(obj.sl),
+          tp: obj.tp === "" ? null : Number(obj.tp),
+          fresh: String(obj.fresh).toLowerCase() === "true",
+          fundNote: obj.fund_note || "—"
+        };
+      });
+    }
+
+    function calcRr(item, mode) {
+      if (item.side === "FILTER" || item.entryLow == null || item.entryHigh == null || item.sl == null || item.tp == null) {
+        return { worst: null, mid: null };
+      }
+      const mid = (item.entryLow + item.entryHigh) / 2;
+      const midRisk = item.side === "LONG" ? mid - item.sl : item.sl - mid;
+      const midReward = item.side === "LONG" ? item.tp - mid : mid - item.tp;
+
+      const worstEntry = item.side === "LONG" ? item.entryHigh : item.entryLow;
+      const worstRisk = item.side === "LONG" ? worstEntry - item.sl : item.sl - worstEntry;
+      const worstReward = item.side === "LONG" ? item.tp - worstEntry : worstEntry - item.tp;
+
+      return {
+        worst: worstRisk > 0 ? worstReward / worstRisk : 0,
+        mid: midRisk > 0 ? midReward / midRisk : 0
+      };
+    }
+
+    function render() {
+      const mode = document.getElementById("rrMode").value;
+      const rrMin = Number(document.getElementById("rrMin").value || 1.5);
+      const rCap = Number(document.getElementById("rCap").value || 2.5);
+      const items = parseCsv(document.getElementById("csvEditor").value);
+
+      const active = items.filter(i => i.side === "LONG" || i.side === "SHORT");
+      const totalR = items.reduce((s, i) => s + i.rSize, 0);
+      const usdBasketR = items
+        .filter(i => i.basket.toUpperCase().includes("USD"))
+        .reduce((s, i) => s + i.rSize, 0);
+      const usdShare = totalR > 0 ? (usdBasketR / totalR) * 100 : 0;
+      const staleCount = items.filter(i => !i.fresh).length;
+
+      let belowCount = 0;
+      const alerts = [];
+      if (totalR > rCap) alerts.push({ bad: true, msg: `Překročen rozpočet rizika: ${totalR.toFixed(2)}R > ${rCap.toFixed(2)}R.` });
+      if (usdShare > 50) alerts.push({ bad: false, msg: `Vysoká korelace na USD / makro-komodity: ${usdShare.toFixed(0)}% celkového R (${usdBasketR.toFixed(2)}R).` });
+      if (staleCount > 0) alerts.push({ bad: true, msg: `Nalezeno ${staleCount} položek se zastaralými daty (fresh=false).` });
+
+      const tbody = document.getElementById("rowsBody");
+      tbody.innerHTML = "";
+
+      for (const item of items) {
+        const { worst, mid } = calcRr(item, mode);
+        const activeRr = mode === "worst" ? worst : mid;
+        let verdict = '<span class="pill ok">FILTR</span>';
+        if (item.side !== "FILTER") {
+          if (activeRr == null || activeRr < 1.0) {
+            belowCount++;
+            verdict = '<span class="pill bad">RIZIKO &gt; ZISK / POD PRÁHEM</span>';
+            alerts.push({ bad: true, msg: `${item.asset}: R:R ${activeRr == null ? "—" : activeRr.toFixed(2)} pod limitem ${rrMin.toFixed(2)}.` });
+          } else if (activeRr < rrMin) {
+            belowCount++;
+            verdict = '<span class="pill warn">POD PRAHEM R:R</span>';
+          } else {
+            verdict = '<span class="pill ok">OK</span>';
+          }
+        }
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td><strong>${item.asset}</strong></td>
+          <td>${item.basket}</td>
+          <td>${item.side}</td>
+          <td>${item.rSize.toFixed(2)}R</td>
+          <td>${item.entryLow != null ? `${item.entryLow} – ${item.entryHigh}` : "—"}</td>
+          <td>${item.sl ?? "—"}</td>
+          <td>${item.tp ?? "—"}</td>
+          <td>${worst != null ? worst.toFixed(2) : "—"}</td>
+          <td>${mid != null ? mid.toFixed(2) : "—"}</td>
+          <td>${item.fundNote}</td>
+          <td>${verdict}</td>
+        `;
+        tbody.appendChild(tr);
+      }
+
+      document.getElementById("kpiRisk").textContent = `${totalR.toFixed(2)}R / ${rCap.toFixed(2)}R`;
+      document.getElementById("kpiUsdShare").textContent = `${usdShare.toFixed(0)}% (${usdBasketR.toFixed(2)}R)`;
+      document.getElementById("kpiBelowRr").textContent = String(belowCount);
+      document.getElementById("kpiFresh").textContent = staleCount === 0 ? "FRESH" : `${staleCount} STALE`;
+
+      const alertsEl = document.getElementById("alerts");
+      alertsEl.innerHTML = alerts.length
+        ? alerts.map(a => `<div class="alert${a.bad ? " bad" : ""}">${a.msg}</div>`).join("")
+        : `<div class="alert" style="border-left-color:var(--jade);">Všechny limity i prahy R:R jsou v pořádku.</div>`;
+    }
+
+    document.getElementById("rrMode").addEventListener("change", render);
+    document.getElementById("rrMin").addEventListener("change", render);
+    document.getElementById("rCap").addEventListener("change", render);
+    document.getElementById("recalcBtn").addEventListener("click", render);
+    document.getElementById("resetBtn").addEventListener("click", () => {
+      document.getElementById("csvEditor").value = DEFAULT_CSV;
+      document.getElementById("logName").textContent = "trade_orders_20261226.csv";
+      render();
+    });
+    document.getElementById("loadFileBtn").addEventListener("click", () => document.getElementById("fileInput").click());
+    document.getElementById("fileInput").addEventListener("change", async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      document.getElementById("csvEditor").value = await f.text();
+      document.getElementById("logName").textContent = f.name;
+      render();
+    });
+    document.getElementById("exportJsonBtn").addEventListener("click", () => {
+      const items = parseCsv(document.getElementById("csvEditor").value).map(i => ({ ...i, rr: calcRr(i, document.getElementById("rrMode").value) }));
+      const blob = new Blob([JSON.stringify({ exported_at: new Date().toISOString(), items }, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = "daily_trade_audit.json"; a.click();
+    });
+    document.getElementById("exportCsvBtn").addEventListener("click", () => {
+      const blob = new Blob([document.getElementById("csvEditor").value], { type: "text/csv;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = "daily_trade_validated.csv"; a.click();
+    });
+
+    document.getElementById("csvEditor").value = DEFAULT_CSV;
+    render();
+  </script>
+</body>
+</html>
