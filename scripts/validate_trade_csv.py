@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Validátor obchodního CSV pro Daily_trade (CI / GitHub Actions)."""
+"""Validátor obchodního CSV pro Daily_trade (CI / GitHub Actions) + export JSON."""
 
 from __future__ import annotations
 
 import argparse
 import csv
+import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -113,11 +115,83 @@ def validate_csv(
     return errors, warnings
 
 
+def build_dashboard_payload(
+    csv_path: Path,
+    min_rr: float = 1.50,
+    max_r_total: float = 2.50,
+) -> dict[str, object]:
+    items: list[dict[str, object]] = []
+    total_r = 0.0
+    usd_r = 0.0
+    active_count = 0
+    stale_count = 0
+
+    with csv_path.open("r", encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            asset = (row.get("asset") or "").strip()
+            basket = (row.get("basket") or "").strip()
+            side = (row.get("side") or "FILTER").strip().upper()
+            fresh = (row.get("fresh") or "").strip().lower() == "true"
+            r_size = parse_float(row.get("r_size")) or 0.0
+            entry_low = parse_float(row.get("entry_low"))
+            entry_high = parse_float(row.get("entry_high"))
+            sl = parse_float(row.get("sl"))
+            tp = parse_float(row.get("tp"))
+            fund_note = (row.get("fund_note") or "").strip()
+
+            total_r += r_size
+            if "USD" in basket.upper():
+                usd_r += r_size
+            if not fresh:
+                stale_count += 1
+
+            worst_rr = None
+            if side in ("LONG", "SHORT"):
+                active_count += 1
+                worst_rr = calc_worst_case_rr(side, entry_low, entry_high, sl, tp)
+
+            items.append(
+                {
+                    "asset": asset,
+                    "basket": basket,
+                    "side": side,
+                    "r_size": r_size,
+                    "entry_low": entry_low,
+                    "entry_high": entry_high,
+                    "sl": sl,
+                    "tp": tp,
+                    "worst_case_rr": round(worst_rr, 2) if worst_rr is not None else None,
+                    "fresh": fresh,
+                    "fund_note": fund_note,
+                }
+            )
+
+    return {
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "source_log": csv_path.name,
+        "risk_budget": {
+            "total_r": round(total_r, 2),
+            "max_r": round(max_r_total, 2),
+            "usd_basket_r": round(usd_r, 2),
+            "usd_share_pct": round((usd_r / total_r) * 100, 1) if total_r > 0 else 0.0,
+        },
+        "counts": {
+            "total": len(items),
+            "active": active_count,
+            "stale": stale_count,
+        },
+        "min_rr": min_rr,
+        "items": items,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validace Daily_trade CSV v CI.")
     parser.add_argument("csv_file", type=Path, help="Cesta k CSV souboru")
     parser.add_argument("--min-rr", type=float, default=1.50, help="Minimální R:R z nejhorší hrany")
     parser.add_argument("--max-r", type=float, default=2.50, help="Maximální součet r_size")
+    parser.add_argument("--output-json", type=Path, default=None, help="Cesta pro výstupní JSON podklad")
     args = parser.parse_args()
 
     if not args.csv_file.exists():
@@ -134,6 +208,12 @@ def main() -> int:
     if errors:
         print(f"Validace selhala ({len(errors)} chyb).", file=sys.stderr)
         return 1
+
+    if args.output_json is not None:
+        payload = build_dashboard_payload(args.csv_file, min_rr=args.min_rr, max_r_total=args.max_r)
+        args.output_json.parent.mkdir(parents=True, exist_ok=True)
+        args.output_json.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(f"Wrote JSON: {args.output_json}")
 
     print(f"OK: {args.csv_file} splňuje limity (min R:R >= {args.min_rr:.2f}, max R <= {args.max_r:.2f}).")
     return 0
