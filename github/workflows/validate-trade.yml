@@ -10,6 +10,9 @@ on:
     paths:
       - "data/trade_orders_*.csv"
 
+permissions:
+  contents: write
+
 jobs:
   validate:
     runs-on: ubuntu-latest
@@ -18,7 +21,27 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Validate latest trade CSV
+      - name: Run unit tests
+        run: pytest -q
+      - name: Validate latest trade CSV and generate JSON
         run: |
           latest=$(ls -1 data/trade_orders_*.csv | sort | tail -n 1)
-          python3 scripts/validate_trade_csv.py "$latest" --min-rr 1.50 --max-r 2.50
+          python3 scripts/validate_trade_csv.py "$latest" \
+            --min-rr 1.50 \
+            --max-r 2.50 \
+            --output-json data/latest.json
+      - name: Upload dashboard JSON artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-trade-json
+          path: data/latest.json
+      - name: Commit updated data/latest.json on main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/latest.json
+          if ! git diff --staged --quiet; then
+            git commit -m "chore(data): update latest.json from validated trade CSV"
+            git push
+          fi
