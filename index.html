@@ -148,6 +148,8 @@
   <footer>Texty a vizuální prvky vznikly ve spolupráci s Gemini AI.</footer>
 
   <script>
+    const EPS = 1e-6;
+
     const DEFAULT_CSV = [
       "asset,basket,side,r_size,entry_low,entry_high,sl,tp,fresh,fund_note",
       "Bitcoin,Krypto / rizikové beta,LONG,0.50,49716.5,50115.83,46172.45,56030.90,true,sleva 22% (bez P/E)",
@@ -162,6 +164,19 @@
     const fileInput = document.getElementById("fileInput");
     const csvEditor = document.getElementById("csvEditor");
 
+    function parseNum(raw) {
+      if (raw == null) return null;
+      const trimmed = String(raw).trim();
+      if (trimmed === "") return null;
+      const val = Number(trimmed);
+      return Number.isFinite(val) ? val : null;
+    }
+
+    function fmtNum(val, decimals = null) {
+      if (val == null || !Number.isFinite(val)) return "—";
+      return decimals != null ? val.toFixed(decimals) : String(val);
+    }
+
     function decimalsFor(rawValue) {
       if (!rawValue || !rawValue.includes(".")) return 2;
       return Math.min(6, Math.max(2, rawValue.split(".")[1].length));
@@ -175,24 +190,35 @@
         const vals = line.split(",").map(s => s.trim());
         const obj = {};
         headers.forEach((h, i) => { obj[h] = vals[i] ?? ""; });
+        const rSize = parseNum(obj.r_size) ?? 0;
+        const entryLow = parseNum(obj.entry_low);
+        const entryHigh = parseNum(obj.entry_high);
+        const sl = parseNum(obj.sl);
+        const tp = parseNum(obj.tp);
         return {
-          asset: obj.asset,
-          basket: obj.basket,
+          asset: obj.asset || "—",
+          basket: obj.basket || "—",
           side: (obj.side || "FILTER").toUpperCase(),
-          rSize: Number(obj.r_size || 0),
-          entryLow: obj.entry_low === "" ? null : Number(obj.entry_low),
-          entryHigh: obj.entry_high === "" ? null : Number(obj.entry_high),
-          sl: obj.sl === "" ? null : Number(obj.sl),
-          tp: obj.tp === "" ? null : Number(obj.tp),
+          rSize,
+          entryLow,
+          entryHigh,
+          sl,
+          tp,
           tpDecimals: decimalsFor(obj.tp || obj.entry_low),
-          fresh: String(obj.fresh).toLowerCase() === "true",
+          fresh: String(obj.fresh).trim().toLowerCase() === "true",
           fundNote: obj.fund_note || "—"
         };
       });
     }
 
     function calcRr(item) {
-      if (item.side === "FILTER" || item.entryLow == null || item.entryHigh == null || item.sl == null || item.tp == null) {
+      if (
+        item.side === "FILTER" ||
+        item.entryLow == null ||
+        item.entryHigh == null ||
+        item.sl == null ||
+        item.tp == null
+      ) {
         return { worst: null, mid: null };
       }
       const mid = (item.entryLow + item.entryHigh) / 2;
@@ -235,13 +261,21 @@
         .filter(i => (i.basket || "").toUpperCase().includes("USD"))
         .reduce((s, i) => s + i.rSize, 0);
       const usdShare = totalR > 0 ? (usdBasketR / totalR) * 100 : 0;
-      const staleCount = items.filter(i => !i.fresh).length;
+      const staleItems = items.filter(i => !i.fresh);
+      const staleCount = staleItems.length;
 
       let belowCount = 0;
       const alerts = [];
-      if (totalR > rCap) alerts.push({ bad: true, msg: `Překročen rozpočet rizika: ${totalR.toFixed(2)}R > ${rCap.toFixed(2)}R.` });
-      if (usdShare > 50) alerts.push({ bad: false, msg: `Vysoká korelace na USD / makro-komodity: ${usdShare.toFixed(0)}% celkového R (${usdBasketR.toFixed(2)}R).` });
-      if (staleCount > 0) alerts.push({ bad: true, msg: `Nalezeno ${staleCount} položek se zastaralými daty (fresh=false).` });
+      if (totalR > rCap + EPS) {
+        alerts.push({ bad: true, msg: `Překročen rozpočet rizika: ${totalR.toFixed(2)}R > ${rCap.toFixed(2)}R.` });
+      }
+      if (usdShare > 50 + EPS) {
+        alerts.push({ bad: false, msg: `Vysoká korelace na USD / makro-komodity: ${usdShare.toFixed(0)}% celkového R (${usdBasketR.toFixed(2)}R).` });
+      }
+      if (staleCount > 0) {
+        const names = staleItems.map(i => i.asset).join(", ");
+        alerts.push({ bad: true, msg: `Nalezeno ${staleCount} položek se zastaralými daty (fresh=false): ${names}.` });
+      }
 
       const tbody = document.getElementById("rowsBody");
       tbody.innerHTML = "";
@@ -251,30 +285,36 @@
         const suggestedTp = calcSuggestedTp(item, rrMin);
         const activeRr = mode === "worst" ? worst : mid;
         let verdict = '<span class="pill ok">FILTR</span>';
+
         if (item.side !== "FILTER") {
-          if (activeRr == null || activeRr < 1.0) {
+          if (activeRr == null || activeRr + EPS < 1.0) {
             belowCount++;
-            verdict = '<span class="pill bad">RIZIKO &gt; ZISK / POD PRÁHEM</span>';
-            alerts.push({ bad: true, msg: `${item.asset}: R:R ${activeRr == null ? "—" : activeRr.toFixed(2)} pod limitem ${rrMin.toFixed(2)}.` });
-          } else if (activeRr < rrMin) {
+            verdict = '<span class="pill bad">RIZIKO &gt; ZISK</span>';
+            alerts.push({ bad: true, msg: `${item.asset}: R:R ${activeRr == null ? "—" : activeRr.toFixed(2)} pod 1.00 (limit ${rrMin.toFixed(2)}).` });
+          } else if (activeRr + EPS < rrMin) {
             belowCount++;
             verdict = '<span class="pill warn">POD PRAHEM R:R</span>';
           } else {
             verdict = '<span class="pill ok">OK</span>';
           }
         }
+
+        const entryText = (item.entryLow != null && item.entryHigh != null)
+          ? `${fmtNum(item.entryLow)} – ${fmtNum(item.entryHigh)}`
+          : "—";
+
         const tr = document.createElement("tr");
         tr.innerHTML = `
           <td><strong>${item.asset}</strong></td>
           <td>${item.basket}</td>
           <td>${item.side}</td>
           <td>${item.rSize.toFixed(2)}R</td>
-          <td>${item.entryLow != null ? `${item.entryLow} – ${item.entryHigh}` : "—"}</td>
-          <td>${item.sl ?? "—"}</td>
-          <td>${item.tp ?? "—"}</td>
-          <td class="tp-suggested">${suggestedTp != null ? suggestedTp.toFixed(item.tpDecimals) : "—"}</td>
-          <td>${worst != null ? worst.toFixed(2) : "—"}</td>
-          <td>${mid != null ? mid.toFixed(2) : "—"}</td>
+          <td>${entryText}</td>
+          <td>${fmtNum(item.sl)}</td>
+          <td>${fmtNum(item.tp)}</td>
+          <td class="tp-suggested">${fmtNum(suggestedTp, item.tpDecimals)}</td>
+          <td>${fmtNum(worst, 2)}</td>
+          <td>${fmtNum(mid, 2)}</td>
           <td>${item.fundNote}</td>
           <td>${verdict}</td>
         `;
