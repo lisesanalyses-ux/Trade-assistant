@@ -86,8 +86,8 @@
         <option value="worst">R:R z nejhorší hrany</option>
         <option value="mid">R:R ze středu pásma</option>
       </select>
-      <label class="sub">Práh R:R <input id="rrMin" type="number" step="0.1" value="1.5" style="width:72px;" /></label>
-      <label class="sub">Max R <input id="rCap" type="number" step="0.25" value="2.5" style="width:72px;" /></label>
+      <label class="sub">Práh R:R <input id="rrMin" type="text" inputmode="decimal" value="1,5" style="width:72px;" /></label>
+      <label class="sub">Max R <input id="rCap" type="text" inputmode="decimal" value="2,5" style="width:72px;" /></label>
       <button id="applyTpBtn" type="button">Doporučit TP (nejhorší hrana)</button>
       <label id="loadFileLabel" for="fileInput" class="controls" style="margin:0;">
         <button id="loadFileBtn" type="button">Načíst CSV</button>
@@ -164,9 +164,18 @@
     const fileInput = document.getElementById("fileInput");
     const csvEditor = document.getElementById("csvEditor");
 
+    function readDecimalInput(id, fallback) {
+      const el = document.getElementById(id);
+      if (!el) return fallback;
+      const raw = String(el.value ?? "").trim().replace(",", ".");
+      if (raw === "") return fallback;
+      const num = Number(raw);
+      return Number.isFinite(num) ? num : fallback;
+    }
+
     function parseNum(raw) {
       if (raw == null) return null;
-      const trimmed = String(raw).trim();
+      const trimmed = String(raw).trim().replace(",", ".");
       if (trimmed === "") return null;
       const val = Number(trimmed);
       return Number.isFinite(val) ? val : null;
@@ -178,8 +187,10 @@
     }
 
     function decimalsFor(rawValue) {
-      if (!rawValue || !rawValue.includes(".")) return 2;
-      return Math.min(6, Math.max(2, rawValue.split(".")[1].length));
+      if (!rawValue) return 2;
+      const normalized = String(rawValue).replace(",", ".");
+      if (!normalized.includes(".")) return 2;
+      return Math.min(6, Math.max(2, normalized.split(".")[1].length));
     }
 
     function parseCsv(text) {
@@ -236,6 +247,7 @@
     }
 
     function calcSuggestedTp(item, targetRr) {
+      if (!Number.isFinite(targetRr)) return null;
       if (item.side === "FILTER" || item.entryLow == null || item.entryHigh == null || item.sl == null) return null;
       if (item.side === "LONG") {
         const worstEntry = item.entryHigh;
@@ -252,8 +264,8 @@
 
     function render() {
       const mode = document.getElementById("rrMode").value;
-      const rrMin = Number(document.getElementById("rrMin").value || 1.5);
-      const rCap = Number(document.getElementById("rCap").value || 2.5);
+      const rrMin = readDecimalInput("rrMin", 1.5);
+      const rCap = readDecimalInput("rCap", 2.5);
       const items = parseCsv(csvEditor.value);
 
       const totalR = items.reduce((s, i) => s + i.rSize, 0);
@@ -333,7 +345,7 @@
     }
 
     function applySuggestedTpToCsv() {
-      const targetRr = Number(document.getElementById("rrMin").value || 1.5);
+      const targetRr = readDecimalInput("rrMin", 1.5);
       const lines = csvEditor.value.trim().split(/\r?\n/).filter(Boolean);
       if (lines.length < 2) return;
       const headers = lines[0].split(",").map(s => s.trim());
@@ -366,7 +378,9 @@
     }
 
     document.getElementById("rrMode").addEventListener("change", render);
+    document.getElementById("rrMin").addEventListener("input", render);
     document.getElementById("rrMin").addEventListener("change", render);
+    document.getElementById("rCap").addEventListener("input", render);
     document.getElementById("rCap").addEventListener("change", render);
     document.getElementById("recalcBtn").addEventListener("click", render);
     document.getElementById("applyTpBtn").addEventListener("click", applySuggestedTpToCsv);
@@ -404,7 +418,7 @@
     });
 
     document.getElementById("exportJsonBtn").addEventListener("click", () => {
-      const targetRr = Number(document.getElementById("rrMin").value || 1.5);
+      const targetRr = readDecimalInput("rrMin", 1.5);
       const items = parseCsv(csvEditor.value).map(i => ({
         ...i,
         rr: calcRr(i),
