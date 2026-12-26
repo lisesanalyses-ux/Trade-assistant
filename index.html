@@ -38,7 +38,7 @@
     h1 { margin: 0; font-size: 1.2rem; color: var(--gold); }
     .sub { font-size: 0.84rem; color: var(--muted); }
     .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
-    button, a.btn {
+    button, a.btn, label.btn {
       background: var(--panel-2);
       color: var(--text);
       border: 1px solid var(--border);
@@ -48,7 +48,8 @@
       text-decoration: none;
       cursor: pointer;
     }
-    button:hover, a.btn:hover { border-color: var(--gold); color: var(--gold); }
+    button:hover, a.btn:hover, label.btn:hover { border-color: var(--gold); color: var(--gold); }
+    input[type="file"] { display: none; }
     main { max-width: 1320px; margin: 1.25rem auto; padding: 0 1.5rem 2.5rem; display: grid; gap: 1.1rem; }
     .meta-bar {
       display: flex;
@@ -69,6 +70,11 @@
       border-radius: 10px;
       padding: 1rem 1.15rem;
     }
+    .card-warn {
+      border-color: rgba(229, 169, 60, 0.65);
+      background: linear-gradient(180deg, rgba(229, 169, 60, 0.14) 0%, var(--panel) 100%);
+    }
+    .card-warn .kpi-val { color: var(--warn); }
     .kpi-label { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
     .kpi-val { font-size: 1.35rem; font-weight: 700; color: var(--gold); margin-top: 0.25rem; }
     .table-wrap { overflow-x: auto; }
@@ -121,6 +127,8 @@
     </div>
     <div class="actions">
       <button id="refreshBtn" type="button">Obnovit data</button>
+      <label class="btn" for="jsonFileInput">Načíst JSON</label>
+      <input id="jsonFileInput" type="file" accept="application/json,.json" />
       <a class="btn" href="./trade_assistant.html">Otevřít Trade Assistant</a>
     </div>
   </header>
@@ -138,7 +146,7 @@
       <div class="card"><div class="kpi-label">Aktivní setups</div><div id="kpiActive" class="kpi-val">—</div></div>
       <div class="card"><div class="kpi-label">Celkové položky</div><div id="kpiTotal" class="kpi-val">—</div></div>
       <div class="card"><div class="kpi-label">Zastaralá data (STALE)</div><div id="kpiStale" class="kpi-val">—</div></div>
-      <div class="card"><div class="kpi-label">Koncentrace USD koše</div><div id="kpiUsd" class="kpi-val">—</div></div>
+      <div id="kpiUsdCard" class="card"><div class="kpi-label">Koncentrace USD koše</div><div id="kpiUsd" class="kpi-val">—</div></div>
     </section>
 
     <section class="card">
@@ -168,7 +176,14 @@
 
   <script>
     const RR_EPS = 1e-6;
-    const LATEST_JSON_URL = "./data/latest.json";
+    const USD_WARN_PCT = 50;
+    const DATA_SOURCES = [
+      { label: "local", url: "./data/latest.json" },
+      {
+        label: "raw-github",
+        url: "https://raw.githubusercontent.com/lisesanalyses-ux/Trade-assistant/main/data/latest.json",
+      },
+    ];
 
     function formatFreshBadge(item) {
       if (item.fresh) {
@@ -205,6 +220,7 @@
       document.getElementById("kpiTotal").textContent = "—";
       document.getElementById("kpiStale").textContent = "—";
       document.getElementById("kpiUsd").textContent = "—";
+      document.getElementById("kpiUsdCard").classList.remove("card-warn");
       document.getElementById("dailyTradeBody").innerHTML = `
         <tr>
           <td colspan="10" style="text-align:center; opacity:0.75;">
@@ -214,30 +230,34 @@
       `;
     }
 
-    function renderDashboard(payload) {
+    function renderDashboard(payload, sourceOverride = null) {
       const minRr = Number(payload?.min_rr ?? 1.5);
       const budget = payload?.risk_budget ?? {};
       const counts = payload?.counts ?? {};
       const items = Array.isArray(payload?.items) ? payload.items : [];
 
-      document.getElementById("sourceLog").textContent = payload?.source_log || "latest.json";
+      document.getElementById("sourceLog").textContent = sourceOverride || payload?.source_log || "latest.json";
       document.getElementById("updatedAt").textContent = payload?.updated_at
         ? new Date(payload.updated_at).toLocaleString("cs-CZ")
         : "—";
 
-      const totalR = Number(budget.total_r ?? 0).toFixed(2);
-      const maxR = Number(budget.max_r ?? 2.5).toFixed(2);
-      const usdR = Number(budget.usd_basket_r ?? 0).toFixed(2);
-      const usdPct = Number(budget.usd_share_pct ?? 0).toFixed(1);
+      const totalR = Number(budget.total_r ?? 0);
+      const maxR = Number(budget.max_r ?? 2.5);
+      const usdR = Number(budget.usd_basket_r ?? 0);
+      const usdPctNum = Number(budget.usd_share_pct ?? 0);
+      const usdPct = usdPctNum.toFixed(1);
 
-      document.getElementById("riskBudget").textContent = `${totalR}R / ${maxR}R`;
-      document.getElementById("usdShare").textContent = `${usdPct}% (${usdR}R)`;
+      document.getElementById("riskBudget").textContent = `${totalR.toFixed(2)}R / ${maxR.toFixed(2)}R`;
+      document.getElementById("usdShare").textContent = `${usdPct}% (${usdR.toFixed(2)}R)`;
       document.getElementById("minRrMeta").textContent = minRr.toFixed(2);
 
       document.getElementById("kpiActive").textContent = String(counts.active ?? 0);
       document.getElementById("kpiTotal").textContent = String(counts.total ?? items.length);
       document.getElementById("kpiStale").textContent = String(counts.stale ?? 0);
       document.getElementById("kpiUsd").textContent = `${usdPct}%`;
+
+      const usdCard = document.getElementById("kpiUsdCard");
+      usdCard.classList.toggle("card-warn", usdPctNum > USD_WARN_PCT + RR_EPS);
 
       const tbody = document.getElementById("dailyTradeBody");
       if (!items.length) {
@@ -270,20 +290,51 @@
     }
 
     async function loadLatestTradeData() {
-      try {
-        const response = await fetch(`${LATEST_JSON_URL}?t=${Date.now()}`, {
-          cache: "no-store",
-        });
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}`);
+      let lastError = "chybí data/latest.json";
+
+      for (const src of DATA_SOURCES) {
+        try {
+          const sep = src.url.includes("?") ? "&" : "?";
+          const response = await fetch(`${src.url}${sep}t=${Date.now()}`, {
+            cache: "no-store",
+          });
+          if (!response.ok) {
+            lastError = `${src.label}: HTTP ${response.status}`;
+            continue;
+          }
+          const rawText = await response.text();
+          let payload;
+          try {
+            payload = JSON.parse(rawText);
+          } catch (_) {
+            lastError = `${src.label}: neplatný JSON`;
+            continue;
+          }
+          const sourceLabel = src.label === "raw-github"
+            ? `${payload?.source_log || "latest.json"} (raw GitHub)`
+            : (payload?.source_log || "data/latest.json");
+          renderDashboard(payload, sourceLabel);
+          return;
+        } catch (err) {
+          lastError = `${src.label}: síťová chyba`;
         }
-        const payload = await response.json();
-        renderDashboard(payload);
-      } catch (err) {
-        console.warn("Nepodařilo se načíst data/latest.json:", err);
-        renderEmptyDashboard("chybí data/latest.json");
       }
+
+      renderEmptyDashboard(lastError);
     }
+
+    document.getElementById("jsonFileInput").addEventListener("change", async (event) => {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const payload = JSON.parse(text);
+        renderDashboard(payload, `${file.name} (lokální soubor)`);
+      } catch (_) {
+        renderEmptyDashboard(`${file.name}: neplatný JSON`);
+      }
+      event.target.value = "";
+    });
 
     document.getElementById("refreshBtn").addEventListener("click", loadLatestTradeData);
     document.addEventListener("DOMContentLoaded", loadLatestTradeData);
