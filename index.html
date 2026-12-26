@@ -71,6 +71,7 @@
     .alert { padding: 0.55rem 0.75rem; border-radius: 6px; background: var(--panel-2); border-left: 3px solid var(--warn); font-size: 0.86rem; }
     .alert.bad { border-left-color: var(--bad); }
     textarea { width: 100%; min-height: 115px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.78rem; }
+    textarea.drag-over { border-color: var(--gold); outline: 1px solid var(--gold); }
     footer { max-width: 1320px; margin: 0 auto 2rem; padding: 0 1.5rem; color: var(--muted); font-size: 0.82rem; }
   </style>
 </head>
@@ -88,7 +89,9 @@
       <label class="sub">Práh R:R <input id="rrMin" type="number" step="0.1" value="1.5" style="width:72px;" /></label>
       <label class="sub">Max R <input id="rCap" type="number" step="0.25" value="2.5" style="width:72px;" /></label>
       <button id="applyTpBtn" type="button">Doporučit TP (nejhorší hrana)</button>
-      <button id="loadFileBtn" type="button">Načíst CSV</button>
+      <label id="loadFileLabel" for="fileInput" class="controls" style="margin:0;">
+        <button id="loadFileBtn" type="button">Načíst CSV</button>
+      </label>
       <input id="fileInput" type="file" accept=".csv,text/csv" style="display:none;" />
       <button id="exportJsonBtn" type="button">Export JSON</button>
       <button id="exportCsvBtn" type="button">Export CSV</button>
@@ -133,7 +136,7 @@
     </section>
 
     <section class="card">
-      <div class="kpi-label" style="margin-bottom:0.4rem;">Vstupní CSV (lze upravit a přepočítat)</div>
+      <div class="kpi-label" style="margin-bottom:0.4rem;">Vstupní CSV (lze upravit, přepočítat nebo přetáhnout soubor myší)</div>
       <textarea id="csvEditor"></textarea>
       <div class="controls" style="margin-top:0.55rem;">
         <button id="recalcBtn" class="active" type="button">Přepočítat z CSV</button>
@@ -147,14 +150,17 @@
   <script>
     const DEFAULT_CSV = [
       "asset,basket,side,r_size,entry_low,entry_high,sl,tp,fresh,fund_note",
-      "Bitcoin,Krypto / rizikové beta,LONG,0.50,49716.5,50115.83,46172.45,55531.73,true,sleva 22% (bez P/E)",
-      "Crude Oil,USD / makro-komoditní SHORT,SHORT,0.25,80.606,81.254,85.138,74.617,true,proxy P/E 11.5 / P/B 1.40",
-      "S&P 500,Akciový index,LONG,0.25,7401.21,7460.65,7267.45,7676.15,true,P/E 21.0 / P/B 4.20",
-      "Gold,USD / makro-komoditní SHORT,SHORT,0.50,3632.11,3661.29,3803.51,3411.49,true,proxy sleva 8%",
-      "EUR/USD,USD / makro-komoditní SHORT,SHORT,0.75,1.0632,1.0717,1.0781,1.0514,true,FX (bez fundamentů)",
+      "Bitcoin,Krypto / rizikové beta,LONG,0.50,49716.5,50115.83,46172.45,56030.90,true,sleva 22% (bez P/E)",
+      "Crude Oil,USD / makro-komoditní SHORT,SHORT,0.25,80.606,81.254,85.138,73.808,true,proxy P/E 11.5 / P/B 1.40",
+      "S&P 500,Akciový index,LONG,0.25,7401.21,7460.65,7267.45,7750.45,true,P/E 21.0 / P/B 4.20",
+      "Gold,USD / makro-komoditní SHORT,SHORT,0.25,3632.11,3661.29,3803.51,3375.01,true,proxy sleva 8%",
+      "EUR/USD,USD / makro-komoditní SHORT,SHORT,0.00,1.0632,1.0717,1.0781,1.0409,true,FX (bez fundamentů)",
       "DXY,Makro filtry,FILTER,0.00,,,,true,filtr",
       "VIX,Makro filtry,FILTER,0.00,,,,true,filtr"
     ].join("\n");
+
+    const fileInput = document.getElementById("fileInput");
+    const csvEditor = document.getElementById("csvEditor");
 
     function decimalsFor(rawValue) {
       if (!rawValue || !rawValue.includes(".")) return 2;
@@ -163,6 +169,7 @@
 
     function parseCsv(text) {
       const lines = text.trim().split(/\r?\n/).filter(Boolean);
+      if (lines.length < 2) return [];
       const headers = lines[0].split(",").map(s => s.trim());
       return lines.slice(1).map(line => {
         const vals = line.split(",").map(s => s.trim());
@@ -221,11 +228,11 @@
       const mode = document.getElementById("rrMode").value;
       const rrMin = Number(document.getElementById("rrMin").value || 1.5);
       const rCap = Number(document.getElementById("rCap").value || 2.5);
-      const items = parseCsv(document.getElementById("csvEditor").value);
+      const items = parseCsv(csvEditor.value);
 
       const totalR = items.reduce((s, i) => s + i.rSize, 0);
       const usdBasketR = items
-        .filter(i => i.basket.toUpperCase().includes("USD"))
+        .filter(i => (i.basket || "").toUpperCase().includes("USD"))
         .reduce((s, i) => s + i.rSize, 0);
       const usdShare = totalR > 0 ? (usdBasketR / totalR) * 100 : 0;
       const staleCount = items.filter(i => !i.fresh).length;
@@ -287,7 +294,7 @@
 
     function applySuggestedTpToCsv() {
       const targetRr = Number(document.getElementById("rrMin").value || 1.5);
-      const lines = document.getElementById("csvEditor").value.trim().split(/\r?\n/).filter(Boolean);
+      const lines = csvEditor.value.trim().split(/\r?\n/).filter(Boolean);
       if (lines.length < 2) return;
       const headers = lines[0].split(",").map(s => s.trim());
       const tpIdx = headers.indexOf("tp");
@@ -303,8 +310,19 @@
         }
         updated.push(cols.join(","));
       }
-      document.getElementById("csvEditor").value = updated.join("\n");
+      csvEditor.value = updated.join("\n");
       render();
+    }
+
+    async function loadCsvFile(file) {
+      if (!file) return;
+      try {
+        csvEditor.value = await file.text();
+        document.getElementById("logName").textContent = file.name;
+        render();
+      } catch (err) {
+        alert("Soubor se nepodařilo načíst: " + err);
+      }
     }
 
     document.getElementById("rrMode").addEventListener("change", render);
@@ -313,36 +331,61 @@
     document.getElementById("recalcBtn").addEventListener("click", render);
     document.getElementById("applyTpBtn").addEventListener("click", applySuggestedTpToCsv);
     document.getElementById("resetBtn").addEventListener("click", () => {
-      document.getElementById("csvEditor").value = DEFAULT_CSV;
+      csvEditor.value = DEFAULT_CSV;
       document.getElementById("logName").textContent = "trade_orders_20261226.csv";
       render();
     });
-    document.getElementById("loadFileBtn").addEventListener("click", () => document.getElementById("fileInput").click());
-    document.getElementById("fileInput").addEventListener("change", async (e) => {
-      const f = e.target.files?.[0];
-      if (!f) return;
-      document.getElementById("csvEditor").value = await f.text();
-      document.getElementById("logName").textContent = f.name;
-      render();
+
+    document.getElementById("loadFileBtn").addEventListener("click", () => {
+      fileInput.value = "";
+      fileInput.click();
     });
+
+    fileInput.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      await loadCsvFile(file);
+      e.target.value = "";
+    });
+
+    csvEditor.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      csvEditor.classList.add("drag-over");
+    });
+
+    csvEditor.addEventListener("dragleave", () => {
+      csvEditor.classList.remove("drag-over");
+    });
+
+    csvEditor.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      csvEditor.classList.remove("drag-over");
+      const file = e.dataTransfer?.files?.[0];
+      await loadCsvFile(file);
+    });
+
     document.getElementById("exportJsonBtn").addEventListener("click", () => {
       const targetRr = Number(document.getElementById("rrMin").value || 1.5);
-      const items = parseCsv(document.getElementById("csvEditor").value).map(i => ({
+      const items = parseCsv(csvEditor.value).map(i => ({
         ...i,
         rr: calcRr(i),
         suggested_tp: calcSuggestedTp(i, targetRr)
       }));
       const blob = new Blob([JSON.stringify({ exported_at: new Date().toISOString(), target_rr: targetRr, items }, null, 2)], { type: "application/json" });
       const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob); a.download = "daily_trade_audit.json"; a.click();
-    });
-    document.getElementById("exportCsvBtn").addEventListener("click", () => {
-      const blob = new Blob([document.getElementById("csvEditor").value], { type: "text/csv;charset=utf-8" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob); a.download = "daily_trade_validated.csv"; a.click();
+      a.href = URL.createObjectURL(blob);
+      a.download = "daily_trade_audit.json";
+      a.click();
     });
 
-    document.getElementById("csvEditor").value = DEFAULT_CSV;
+    document.getElementById("exportCsvBtn").addEventListener("click", () => {
+      const blob = new Blob([csvEditor.value], { type: "text/csv;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "daily_trade_validated.csv";
+      a.click();
+    });
+
+    csvEditor.value = DEFAULT_CSV;
     render();
   </script>
 </body>
