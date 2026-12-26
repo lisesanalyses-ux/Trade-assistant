@@ -1,0 +1,8 @@
+asset,basket,side,r_size,entry_low,entry_high,sl,tp,fresh,fund_note
+Bitcoin,Krypto / rizikové beta,LONG,1.00,49716.5,50115.83,46172.45,56030.90,true,sleva 22% (bez P/E)
+Crude Oil,USD / makro-komoditní SHORT,SHORT,0.25,80.606,81.254,85.138,73.808,true,proxy P/E 11.5 / P/B 1.40
+S&P 500,Akciový index,LONG,1.00,7401.21,7460.65,7267.45,7750.45,true,P/E 21.0 / P/B 4.20
+Gold,USD / makro-komoditní SHORT,SHORT,0.25,3632.11,3661.29,3803.51,3375.01,true,proxy sleva 8%
+EUR/USD,USD / makro-komoditní SHORT,SHORT,0.00,1.0632,1.0717,1.0781,1.0409,true,FX (bez fundamentů)
+DXY,Makro filtry,FILTER,0.00,,,,true,filtr
+VIX,Makro filtry,FILTER,0.00,,,,true,filtr
